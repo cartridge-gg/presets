@@ -13,6 +13,10 @@ on:
       - "scripts/validate-configs.ts"
       - ".github/workflows/validate-configs.yml"
 
+permissions:
+  contents: read
+  pull-requests: write
+
 jobs:
   validate-configs:
     runs-on: ubuntu-latest
@@ -25,11 +29,25 @@ jobs:
 
       - name: Get changed files
         id: changed-files
-        uses: tj-actions/changed-files@v41
-        with:
-          files: |
-            configs/**/config.json
-          separator: ","
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            range="$PR_BASE_SHA...HEAD"
+          elif [ -n "$PUSH_BEFORE_SHA" ] && [ "$PUSH_BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
+            range="$PUSH_BEFORE_SHA..HEAD"
+          else
+            range="HEAD~1..HEAD"
+          fi
+          files=$(git diff --name-only --diff-filter=ACMR "$range" -- ':(glob)configs/**/config.json' | paste -sd, -)
+          echo "all_changed_files=$files" >> "$GITHUB_OUTPUT"
+          if [ -n "$files" ]; then
+            echo "any_changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "any_changed=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v2
@@ -47,7 +65,7 @@ jobs:
 
       - name: Run config validation
         if: steps.changed-files.outputs.any_changed == 'true'
-        run: pnpm tsx scripts/validate-configs.ts -- ${{ steps.changed-files.outputs.all_changed_files }}
+        run: pnpm tsx scripts/validate-configs.ts -- "$CHANGED_FILES"
         env:
           CHANGED_FILES: ${{ steps.changed-files.outputs.all_changed_files }}
 
